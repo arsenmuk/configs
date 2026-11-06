@@ -287,7 +287,7 @@ nnoremap <S-F10> <cmd>vertical resize +2<CR>
 nnoremap <F11> <cmd>resize<CR>
 nnoremap <S-F11> <cmd>vertical resize<CR>
 nnoremap <F12> <C-w>w
-nnoremap <S-F12> <C-w>W
+nnoremap <silent> <S-F12> :call <SID>SwitchSourceHeader()<CR>
 "   Wrapping/Unwrapping
 set nowrap
 nnoremap <F4> <cmd>set wrap!<CR>
@@ -320,6 +320,32 @@ endfunction
 inoremap <expr> <Tab>   pumvisible() ? "\<C-n>" : "\<Tab>"
 inoremap <expr> <S-Tab> pumvisible() ? "\<C-p>" : "\<S-Tab>"
 inoremap <expr> <cr>    pumvisible() ? asyncomplete#close_popup() : "\<cr>"
+
+" Header/Source smart switch via clangd
+function! s:SwitchSourceHeader() abort
+    if index(lsp#get_allowed_servers(), 'clangd') < 0
+        echo 'clangd is not active for this buffer'
+        return
+    endif
+    call lsp#send_request('clangd', {
+        \ 'method': 'textDocument/switchSourceHeader',
+        \ 'params': lsp#get_text_document_identifier(),
+        \ 'on_notification': function('s:OnSwitchSourceHeader'),
+        \ })
+endfunction
+
+function! s:OnSwitchSourceHeader(data) abort
+    if lsp#client#is_error(a:data['response'])
+        echo 'clangd: switchSourceHeader failed'
+        return
+    endif
+    let l:uri = get(a:data['response'], 'result', v:null)
+    if empty(l:uri)
+        echo 'No corresponding header/source file'
+        return
+    endif
+    execute 'edit' fnameescape(lsp#utils#uri_to_path(l:uri))
+endfunction
 
 " === FZF ===
 " Navigation (keeping under 'g' together with LSP stuff)
