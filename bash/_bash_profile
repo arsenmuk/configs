@@ -1,0 +1,2 @@
+# Login bash (macOS terminals) reads only this file: pull in ~/.bashrc.
+[ -f ~/.bashrc ] && . ~/.bashrc

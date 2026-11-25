@@ -1,0 +1,156 @@
+<clickhouse>
+    <logger>
+        <level>information</level>
+        <console>true</console>
+        <log>ch-data/clickhouse-server.log</log> 
+        <errorlog>ch-data/clickhouse-server.err.log</errorlog>
+        <size>1024M</size> 
+        <count>10</count>
+    </logger>
+
+    <http_port>8123</http_port>
+    <tcp_port>9000</tcp_port>
+    <mysql_port>9004</mysql_port>
+    <postgresql_port>9005</postgresql_port>
+
+    <path>ch-data/</path>
+    <tmp_path>tmp/</tmp_path>
+    <user_files_path>ch-user-files/</user_files_path>
+
+    <!-- Writeable access storage so SQL access DDL (CREATE ROW POLICY/USER/…) can persist; without it such DDL fails with ACCESS_STORAGE_FOR_INSERTION_NOT_FOUND. -->
+    <access_control_path>ch-data/access/</access_control_path>
+
+    <!-- `parallel_replicas` cluster so tests that randomize enable_parallel_replicas +
+         cluster_for_parallel_replicas=parallel_replicas resolve (else CLUSTER_DOESNT_EXIST).
+         Single node: all replicas 127.0.0.1 (macOS has no 127.0.0.2+ loopback aliases). -->
+    <remote_servers>
+        <parallel_replicas>
+            <shard>
+                <internal_replication>false</internal_replication>
+                <replica><host>127.0.0.1</host><port>9000</port></replica>
+                <replica><host>127.0.0.1</host><port>9000</port></replica>
+                <replica><host>127.0.0.1</host><port>9000</port></replica>
+            </shard>
+        </parallel_replicas>
+    </remote_servers>
+
+    <!-- <background_profile>custom_back</background_profile> -->
+    <mlock_executable>false</mlock_executable>
+
+    <snapshot_cleaner_period>0</snapshot_cleaner_period>
+
+
+    <!-- <filesystem_caches_path>./ch-data/filesystem_caches/</filesystem_caches_path> -->
+    <!-- <filesystem_caches_path>ch-data/filesystem_caches/</filesystem_caches_path> -->
+
+    <!-- <filesystem_caches> -->
+    <!--     <s3_cache> -->
+    <!--         <max_size>15Gi</max_size> -->
+    <!--         <path>./ch-data/filesystem_caches/s3_cache/</path> -->
+    <!--     </s3_cache> -->
+    <!-- </filesystem_caches> -->
+    <!---->
+
+    <!-- <storage_configuration> -->
+    <!--     <disks> -->
+    <!--         <s3_cache> -->
+    <!--             <type>cache</type> -->
+    <!--             <disk>default</disk> -->
+    <!--             <path>s3_cache/</path> -->
+    <!--             <max_size>10737418240</max_size> -->
+    <!--         </s3_cache> -->
+    <!--     </disks> -->
+    <!-- </storage_configuration> -->
+ 
+    <send_crash_reports>
+        <enabled>false</enabled>
+        <send_logical_errors>false</send_logical_errors>
+        <endpoint>https://crash.clickhouse.com/</endpoint>
+    </send_crash_reports>
+
+    <http_options_response>
+        <header>
+            <name>Access-Control-Allow-Origin</name>
+            <value>*</value>
+        </header>
+        <header>
+            <name>Access-Control-Allow-Headers</name>
+            <value>origin, x-requested-with, x-clickhouse-format, x-clickhouse-user, x-clickhouse-key, Authorization</value>
+        </header>
+        <header>
+            <name>Access-Control-Allow-Methods</name>
+            <value>POST, GET, OPTIONS</value>
+        </header>
+        <header>
+            <name>Access-Control-Max-Age</name>
+            <value>86400</value>
+        </header>
+    </http_options_response>
+
+    <users>
+        <default>
+            <password></password>
+
+            <networks>
+                <ip>::/0</ip>
+            </networks>
+
+            <profile>default</profile>
+            <quota>default</quota>
+
+            <log_queries>1</log_queries>
+            <access_management>1</access_management>
+            <named_collection_control>1</named_collection_control>
+        </default>
+    </users>
+
+    <profiles>
+        <default>
+            <!-- <function_sleep_max_microseconds_per_block>1000000</function_sleep_max_microseconds_per_block> -->
+        </default>
+        <!-- <background> -->
+        <!--     <function_sleep_max_microseconds_per_block>5000000</function_sleep_max_microseconds_per_block> -->
+        <!-- </background> -->
+        <!-- <custom_back> -->
+        <!--     <function_sleep_max_microseconds_per_block>5000000</function_sleep_max_microseconds_per_block> -->
+        <!-- </custom_back> -->
+    </profiles>
+
+    <quotas>
+        <default />
+    </quotas>
+
+    <query_log>
+        <database>system</database>
+        <table>query_log</table>
+        <engine>Engine = MergeTree PARTITION BY event_date ORDER BY event_time TTL event_date + INTERVAL 30 day</engine>
+        <flush_interval_milliseconds>7500</flush_interval_milliseconds>
+        <max_size_rows>1048576</max_size_rows>
+        <reserved_size_rows>8192</reserved_size_rows>
+        <buffer_size_rows_flush_threshold>524288</buffer_size_rows_flush_threshold>
+        <flush_on_crash>true</flush_on_crash>
+    </query_log>
+
+
+    <metric_log>
+        <database>system</database>
+        <table>metric_log</table>
+        <flush_interval_milliseconds>7500</flush_interval_milliseconds>
+        <collect_interval_milliseconds>1000</collect_interval_milliseconds>
+        <max_size_rows>1048576</max_size_rows>
+        <reserved_size_rows>8192</reserved_size_rows>
+        <buffer_size_rows_flush_threshold>524288</buffer_size_rows_flush_threshold>
+        <flush_on_crash>true</flush_on_crash>
+    </metric_log>
+
+    <error_log>
+        <database>system</database>
+        <table>error_log</table>
+        <flush_interval_milliseconds>7500</flush_interval_milliseconds>
+        <collect_interval_milliseconds>1000</collect_interval_milliseconds>
+        <max_size_rows>1048576</max_size_rows>
+        <reserved_size_rows>8192</reserved_size_rows>
+        <buffer_size_rows_flush_threshold>524288</buffer_size_rows_flush_threshold>
+        <flush_on_crash>false</flush_on_crash>
+    </error_log>
+</clickhouse>

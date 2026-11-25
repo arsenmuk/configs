@@ -2,13 +2,9 @@ arsenmuk's configs
 
 ## Usage
 
-Each top-level directory reflects its target tree structure and can be handled with [GNU Stow](https://www.gnu.org/software/stow/).
-
-Example:
 ```bash
-stow -t ~ nvim
-stow -t ~ --adopt nvim
-stow -t ~ -D nvim
+resurrectool raise --assets resurrectool.yaml --check   # what would change
+resurrectool raise --assets resurrectool.yaml -y        # link
 ```
 
 ## NVim

@@ -1,0 +1,7 @@
+# Make Bash append rather than overwrite the history on disk:
+shopt -s histappend
+# A new shell gets the history lines from all previous shells
+PROMPT_COMMAND='history -a; history -c; history -r'
+
+# machine/private overrides (history location, local tools)
+[ -f ~/.bashrc.local ] && . ~/.bashrc.local

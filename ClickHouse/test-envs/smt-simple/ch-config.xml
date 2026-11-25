@@ -1,0 +1,134 @@
+<clickhouse>
+  <logger>
+    <level>information</level>
+    <console>true</console>
+    <log>ch-data/clickhouse-server.log</log>
+    <errorlog>ch-data/clickhouse-server.err.log</errorlog>
+  </logger>
+
+  <tcp_port>9000</tcp_port>
+  <http_port>8123</http_port>
+  <interserver_http_port>9009</interserver_http_port>
+  <path>ch-data/</path>
+
+  <!-- Embedded Keeper -->
+  <keeper_server>
+    <tcp_port>9181</tcp_port>
+    <server_id>1</server_id>
+    <coordination_settings>
+      <operation_timeout_ms>10000</operation_timeout_ms>
+      <session_timeout_ms>30000</session_timeout_ms>
+      <force_sync>false</force_sync>
+    </coordination_settings>
+    <raft_configuration>
+      <server>
+        <id>1</id>
+        <hostname>localhost</hostname>
+        <port>9234</port>
+      </server>
+    </raft_configuration>
+    <feature_flags>
+      <filtered_list>1</filtered_list>
+      <multi_read>1</multi_read>
+      <check_not_exists>1</check_not_exists>
+      <create_if_not_exists>1</create_if_not_exists>
+      <remove_recursive>1</remove_recursive>
+    </feature_flags>
+  </keeper_server>
+
+  <zookeeper>
+    <node index="1">
+      <host>localhost</host>
+      <port>9181</port>
+    </node>
+  </zookeeper>
+
+  <!-- Shared Catalog (required for Shared database engine) -->
+  <shared_database_catalog>
+    <cluster_name>local</cluster_name>
+  </shared_database_catalog>
+  <keeper_map_path_prefix>/keeper_map_tables</keeper_map_path_prefix>
+
+  <!-- Storage: S3 disk with Keeper metadata -->
+  <storage_configuration>
+    <disks>
+      <s3_with_keeper>
+        <type>s3_with_keeper</type>
+        <!-- <endpoint>http://localhost:11111/mybucket/data/</endpoint> -->
+        <endpoint>http://minio:11111/mybucket/data/</endpoint>
+        <access_key_id>clickhouse</access_key_id>
+        <secret_access_key>clickhouse</secret_access_key>
+      </s3_with_keeper>
+    </disks>
+    <policies>
+      <s3>
+        <volumes>
+          <main>
+            <disk>s3_with_keeper</disk>
+          </main>
+        </volumes>
+      </s3>
+    </policies>
+  </storage_configuration>
+
+  <shared_merge_tree>
+    <storage_policy>s3</storage_policy>
+  </shared_merge_tree>
+
+  <macros>
+    <shard>1</shard>
+    <replica>1</replica>
+  </macros>
+
+  <send_crash_reports>
+    <enabled>false</enabled>
+  </send_crash_reports>
+
+  <users>
+    <default>
+      <password></password>
+      <networks>
+        <ip>::/0</ip>
+      </networks>
+      <profile>default</profile>
+      <quota>default</quota>
+      <log_queries>1</log_queries>
+      <access_management>1</access_management>
+      <named_collection_control>1</named_collection_control>
+    </default>
+  </users>
+
+  <profiles>
+    <default>
+      <cloud_mode>1</cloud_mode>
+      <cloud_mode_database_engine>1</cloud_mode_database_engine>
+      <cloud_mode_engine>3</cloud_mode_engine>
+      <default_table_engine>SharedMergeTree</default_table_engine>
+    </default>
+  </profiles>
+
+  <quotas>
+    <default/>
+  </quotas>
+
+  <query_log>
+    <database>system</database>
+    <table>query_log</table>
+    <engine>Engine = MergeTree PARTITION BY event_date ORDER BY event_time TTL event_date + INTERVAL 30 day</engine>
+    <flush_interval_milliseconds>7500</flush_interval_milliseconds>
+  </query_log>
+
+  <metric_log>
+    <database>system</database>
+    <table>metric_log</table>
+    <flush_interval_milliseconds>7500</flush_interval_milliseconds>
+    <collect_interval_milliseconds>1000</collect_interval_milliseconds>
+  </metric_log>
+  
+  <error_log>
+    <database>system</database>
+    <table>error_log</table>
+    <flush_interval_milliseconds>7500</flush_interval_milliseconds>
+    <collect_interval_milliseconds>1000</collect_interval_milliseconds>
+  </error_log>
+</clickhouse>

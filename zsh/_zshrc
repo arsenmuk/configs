@@ -1,0 +1,63 @@
+[ -x /opt/homebrew/bin/brew ] && eval "$(/opt/homebrew/bin/brew shellenv)"
+
+export ZSH="$HOME/.oh-my-zsh"
+
+# See https://github.com/ohmyzsh/ohmyzsh/wiki/Themes
+# ZSH_THEME="robbyrussell"
+#ZSH_THEME="random"
+ZSH_THEME=""
+
+# Custom prompt function with colors
+function my_prompt() {
+    local hostname="%F{cyan}%m%f"           # cyan hostname
+    local last_dir="%F{cyan}%1~%f"       # yellow directory
+
+    # Check if we're in a git repository
+    if git rev-parse --git-dir > /dev/null 2>&1; then
+        local branch=$(git symbolic-ref --short HEAD 2>/dev/null || git rev-parse --short HEAD 2>/dev/null)
+        PROMPT="${hostname}:%F{yellow}${last_dir}%f (%F{blue}${branch}%f) "
+    else
+        PROMPT="${hostname}:%F{yellow}${last_dir}%f "
+    fi
+}
+
+# Set the precmd hook to update prompt before each command
+precmd_functions+=(my_prompt)
+
+CASE_SENSITIVE="true"
+HYPHEN_INSENSITIVE="true"
+
+DISABLE_UNTRACKED_FILES_DIRTY="true"
+
+plugins=(
+    git
+    zsh-autosuggestions
+)
+
+source $ZSH/oh-my-zsh.sh
+
+
+# zsh history
+HISTFILE=~/.zsh_history
+setopt INC_APPEND_HISTORY
+setopt HIST_FIND_NO_DUPS
+
+# auto completion like bash
+setopt NO_BEEP NO_AUTO_MENU NO_MENU_COMPLETE
+
+alias python=python3
+
+ulimit -n 10240
+
+
+# The following lines have been added by Docker Desktop to enable Docker CLI completions.
+fpath=($HOME/.docker/completions $fpath)
+autoload -Uz compinit
+compinit
+# End of Docker CLI completions
+
+export PATH="/opt/homebrew/opt/llvm@21/bin:$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+export EDITOR=$(which vim)
+
+# machine/private overrides (secrets, history location, local tools)
+[ -f ~/.zshrc.local ] && source ~/.zshrc.local

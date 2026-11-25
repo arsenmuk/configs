@@ -1,0 +1,456 @@
+# ClickHouse dev build with resurrectool: target tools, build container (../dev-docker), remote project dir sync, build and tests.
+#
+# == Samples ==
+# a. ssh-docker: tool checks + remote dir preparation + build + smoke (default-steps)
+#   resurrectool raise --assets <configs>/ClickHouse/dev-build/resurrectool.yaml --env=vm-docker --host <ch-dev-host> --container-user <user> -D WORK_ROOT=<work-root> -D REMOTE_MASTERDIR=<work-root>/<master-dir> --workdir <worktree> -y --keep-docker-on-exit
+#
+# b. ssh-docker: machine check + remote dir preparation, no build
+#   resurrectool raise --assets <configs>/ClickHouse/dev-build/resurrectool.yaml --env=vm-docker --host <ch-dev-host> --container-user <user> -D WORK_ROOT=<work-root> -D REMOTE_MASTERDIR=<work-root>/<master-dir> --workdir <worktree> -y --keep-docker-on-exit --steps tag:tools tag:worktree configure
+#
+# c. ssh-docker: explicit steps sync + build + integration + perf + style
+#   resurrectool raise --assets <configs>/ClickHouse/dev-build/resurrectool.yaml --env=vm-docker --host <ch-dev-host> --container-user <user> -D WORK_ROOT=<work-root> -D REMOTE_MASTERDIR=<work-root>/<master-dir> --workdir <worktree> -y --keep-docker-on-exit --steps remote-dir remote-reset merge-base sync submodules build integration perf style -D INTEGRATION_TESTS=test_storage_s3 -D PERF_TESTS=sum -D STYLE_CHECKS=cpp
+#
+# d. ssh-docker: manual repair of the remote dir
+#   resurrectool raise --assets <configs>/ClickHouse/dev-build/resurrectool.yaml --env=vm-docker --host <ch-dev-host> --container-user <user> -D WORK_ROOT=<work-root> --workdir <worktree> -y --keep-docker-on-exit -D DEEP_CLEAN=1 --steps remote-reset sync submodules
+#
+# e. local: submodules, presets, configure
+#   resurrectool raise --assets <configs>/ClickHouse/dev-build/resurrectool.yaml --env=local --workdir <worktree> -y --steps submodules presets compile-commands configure
+#
+# f. local: build + smoke
+#   resurrectool raise --assets <configs>/ClickHouse/dev-build/resurrectool.yaml --env=local --workdir <worktree> -y --steps submodules presets compile-commands configure build smoke
+#
+# g. local: explicit steps build + stateless + gtest
+#   resurrectool raise --assets <configs>/ClickHouse/dev-build/resurrectool.yaml --env=local --workdir <worktree> -y --steps build stateless gtest -D STATELESS_TESTS=00001_select_1,00027_argMinMax -D GTESTS='ColumnTest*'
+
+vars:
+  LLVM_VERSION: '22'
+  RUST_TOOLCHAIN: nightly-2026-11-02
+
+  PY_VENV: ${HOME}/.venvs/ch-dev
+
+  RSRCTL_CONTAINER: resurrect-clickhouse-${RSRCTL_WORKDIR_NAME}
+  RSRCTL_CONTAINER_USER: ${USER}
+
+  RSRCTL_WORKDIR:               # local dir where the target ClickHouse checkout is at
+  RSRCTL_REMOTE_WORKDIR:        # remote dir where the target ClickHOuse checkout is at on VM
+  # dir holding the checkouts on the docker host, bind-mounted at the same path; docker-ssh works in WORK_ROOT/<workdir name>
+  WORK_ROOT:
+  CH_IMAGE: ch-dev-rsrctl:latest
+  # ---- remote project dir (repo.py)
+  GITHUB_TOKEN: secret()
+  REMOTE_MASTERDIR:               # clone under WORK_ROOT (same path on the host and in the container); if set, remote-master-checkout clones it when missing, else only read; unset: remote-dir clones from origin
+  SUBMODULE_PARALLEL_JOBS: '16'
+  BUILD_TYPE: debug               # docker-ssh: release (its env vars); -D BUILD_TYPE=... wins
+  RECONFIGURE: '0'                # 1 = force cmake --fresh (otherwise only when the build dir does not configure / the toolchain changed)
+  DEEP_CLEAN: '0'                 # 1 = remote-reset also removes ignored files (keeps build/, ci/tmp); submodules: git clean -ffdx in each
+  # ---- build and tests (run.py)
+  BUILD_TARGET: clickhouse        # build step targets, comma/space separated
+  SMOKE_TESTS: ''                 # empty = the built-in 6 stateless tests
+  STATELESS_TESTS: ''             # required by stateless
+  INTEGRATION_TESTS: ''           # required by integration
+  GTESTS: ''                      # gtest filter patterns; empty = all but -AITestFixture.*
+  PERF_TESTS: ''                  # ONE tests/performance/*.xml substring; empty = the job's batch
+  STYLE_CHECKS: ''                # check_style.py sub-check substrings, one run each; empty = all
+  LOG_DIR: ${RSRCTL_WORKDIR}/build/rsrctl-logs   # local host; one file per env + step
+
+environments:
+  local: {}
+  vm:
+    host: ${RSRCTL_HOST}
+  l-docker:
+    container: ${RSRCTL_CONTAINER}
+    container-user: ${RSRCTL_CONTAINER_USER}
+    compose-file: ../dev-docker/compose.yaml
+    compose-project: ${RSRCTL_CONTAINER}
+    # ccache paths are left to compose's defaults under the docker host's $HOME
+    compose-vars: &compose-vars
+      DEVUSER: ${RSRCTL_CONTAINER_USER}
+      DEVUSER_UID: host-uid()
+      DEVUSER_GID: host-gid()
+      BIND_MOUNT_PATH: ${WORK_ROOT}
+      LLVM_VERSION: ${LLVM_VERSION}
+      RUST_TOOLCHAIN: ${RUST_TOOLCHAIN}
+      CH_CONTAINER: ${RSRCTL_CONTAINER}
+      CH_IMAGE: ${CH_IMAGE}
+  vm-docker:
+    host: ${RSRCTL_HOST}
+    container: ${RSRCTL_CONTAINER}
+    container-user: ${RSRCTL_CONTAINER_USER}
+    compose-file: ../dev-docker/compose.yaml
+    compose-extra-paths: [../dev-docker/Dockerfile, ../dev-docker/mount.yaml, ../dev-docker/mount-bind.yaml]
+    compose-project: ${RSRCTL_CONTAINER}
+    vars:
+      RSRCTL_REMOTE_WORKDIR: ${WORK_ROOT}/${RSRCTL_WORKDIR_NAME}   # --remote-workdir wins
+      BUILD_TYPE: release
+    compose-vars: *compose-vars
+
+exec:
+  py-path: repo.py                # file-global; build/test steps add run.py (helpers prefixed _repo_ / _run_, no clashes)
+  sh-body: |
+    has_cmds() { for c in "$@"; do command -v "$c" >/dev/null 2>&1 || return 1; done; }
+
+    version_has() { "$1" --version 2>/dev/null | grep -q -- "$2"; }
+
+    rustup_ok() {   # rustup_ok <cargo bin dir> <toolchain>
+      PATH="$1:$PATH"; has_cmds rustup cargo || return 1
+      rustup show active-toolchain 2>/dev/null | grep -q -- "$2" \
+        && rustup component list --installed 2>/dev/null | grep -q '^rust-src' \
+        && { [ "$(uname -s)" != Linux ] || rustup target list --installed 2>/dev/null | grep -q -- '-unknown-linux-musl$'; }   # ClickHouse links Linux binaries against musl
+    }
+
+    docker_ready() { docker info >/dev/null 2>&1 && docker compose version >/dev/null 2>&1; }
+
+    wait_docker() { i=0; while [ "$i" -lt "$1" ]; do docker_ready && return 0; sleep 1; i=$((i+1)); done; return 1; }
+
+    py_mods() { p="$1"; shift; "$p" -c "import $(printf '%s,' "$@" | sed 's/,$//')" >/dev/null 2>&1; }
+
+assets:
+  default-envs: [vm-docker]
+  default-steps: [tag:tools, tag:worktree, configure, build, smoke]
+
+  # ---------------------------------------------------------------- target tools
+  # Bodyless env sections: followed by a body = share it; last = n/a there.
+
+  cmake:
+    type: step
+    tag: tools
+    cwd: /
+    skip-if__exec-sh-code: 'has_cmds cmake'
+    cmd: 'exit 1'
+    environments:
+      local: {cmd: 'brew install cmake'}
+      ssh:
+
+  ninja:
+    type: step
+    tag: tools
+    cwd: /
+    skip-if__exec-sh-code: 'has_cmds ninja'
+    cmd: 'exit 1'
+    environments:
+      local: {cmd: 'brew install ninja'}
+      ssh:
+
+  ccache:
+    type: step
+    tag: tools
+    cwd: /
+    skip-if__exec-sh-code: 'has_cmds ccache'
+    cmd: 'exit 1'
+    environments:
+      local: {cmd: 'brew install ccache'}
+      ssh:
+
+  git:
+    type: step
+    tag: tools
+    cwd: /
+    skip-if__exec-sh-code: 'has_cmds git'
+    cmd: 'exit 1'
+    environments:
+      local: {cmd: 'brew install git'}
+      ssh:
+
+  python:
+    type: step
+    tag: tools
+    cwd: /
+    skip-if__exec-sh-code: 'has_cmds python3'
+    cmd: 'exit 1'
+    environments:
+      local: {cmd: 'brew install python3'}
+      ssh:
+
+  asm:
+    type: step
+    tag: tools
+    cwd: /
+    skip-if__exec-sh-code: 'has_cmds perl nasm yasm gawk'
+    cmd: 'exit 1'
+    environments:
+      local: {cmd: 'brew install perl nasm yasm gawk'}
+      ssh:
+
+  llvm:
+    type: step
+    tag: tools
+    cwd: /
+    skip-if__exec-sh-code: 'version_has clang-${LLVM_VERSION} "clang version ${LLVM_VERSION}"'
+    cmd: 'exit 1'
+    environments:
+      local:
+        skip-if__exec-sh-code: 'version_has "$(brew --prefix llvm@${LLVM_VERSION} 2>/dev/null)/bin/clang" "clang version ${LLVM_VERSION}"'
+        cmd: 'brew install llvm@${LLVM_VERSION}'
+      ssh:
+
+  rust:
+    type: step
+    tag: tools
+    cwd: /
+    skip-if__exec-sh-code: 'rustup_ok "$HOME/.cargo/bin" ${RUST_TOOLCHAIN}'
+    cmd: 'exit 1'
+    environments:
+      local:
+        cmd: 'test -x "$HOME/.cargo/bin/rustup" || { curl --proto "=https" --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y; }; "$HOME/.cargo/bin/rustup" toolchain install ${RUST_TOOLCHAIN} && "$HOME/.cargo/bin/rustup" default ${RUST_TOOLCHAIN} && "$HOME/.cargo/bin/rustup" component add rust-src'
+      ssh:
+
+  gh:
+    type: step
+    tag: tools
+    cwd: /
+    skip-if__exec-sh-code: 'has_cmds gh'
+    cmd: 'exit 1'
+    environments:
+      local: {cmd: 'brew install gh'}
+      ssh:
+
+  tool-rsync:
+    type: step
+    tag: tools
+    cwd: /
+    skip-if__exec-sh-code: 'has_cmds rsync'
+    cmd: 'exit 1'
+    environments:
+      local: {cmd: 'brew install rsync'}
+      ssh:
+
+  dev-tools:
+    type: step
+    tag: tools
+    cwd: /
+    skip-if__exec-sh-code: 'has_cmds zsh vim nvim npm batcat fdfind htop lsof rg tmux unzip'
+    cmd: 'exit 1'
+    environments:
+      local:
+        skip-if__exec-sh-code: 'has_cmds zsh vim nvim npm bat fd htop lsof rg tmux unzip'
+        cmd: 'brew install zsh vim neovim node bat fd htop ripgrep tmux unzip'
+      ssh:
+
+  praktika-deps:
+    type: step
+    tag: tools
+    cwd: /
+    skip-if__exec-sh-code: 'py_mods python3 requests boto3 jwt'
+    cmd: 'exit 1'
+    environments:
+      local:
+        skip-if__exec-sh-code: 'py_mods ${PY_VENV}/bin/python requests boto3 jwt'
+        cmd: 'test -x ${PY_VENV}/bin/python || python3 -m venv ${PY_VENV}; ${PY_VENV}/bin/pip install --quiet requests boto3 PyJWT'
+      ssh:
+
+  docker:
+    type: step
+    tag: tools
+    cwd: /
+    skip-if__exec-sh-code: 'docker_ready'
+    environments:
+      local:
+        cmd: 'echo "Install/start Docker with the Compose plugin on the local host" >&2; exit 1'
+      ssh:
+        cmd: 'echo "Install/start Docker with the Compose plugin on the SSH host" >&2; exit 1'
+      local-docker:
+      ssh-docker:
+        exec-sh-code: 'wait_docker 60 || { echo "nested Docker daemon is unavailable (see /tmp/dockerd.log)" >&2; exit 1; }'
+
+  # ---------------------------------------------------------------- remote project dir (repo.py)
+
+  work-root:
+    type: step
+    tag: worktree
+    cwd: /
+    skip-if: 'test -d ${WORK_ROOT} && test -w ${WORK_ROOT}'
+    cmd: 'mkdir -p ${WORK_ROOT}'
+    environments:
+      ssh: {}
+      local-docker:
+      ssh-docker:
+        cmd: 'echo "${WORK_ROOT} is not a writable bind mount in this container" >&2; exit 1'
+
+  remote-master-checkout:
+    type: step
+    tag: worktree
+    environments:
+      ssh-docker:
+        where: local
+        timeout: 6h
+        secrets: [GITHUB_TOKEN]
+        skip-if__exec-py-code: 'not REMOTE_MASTERDIR or remote_master_ok()'   # only with -D REMOTE_MASTERDIR
+        exec-py-code: 'remote_master_fix()'
+
+  remote-dir:
+    type: step
+    tag: worktree
+    environments:
+      ssh-docker:
+        where: local
+        timeout: 3h
+        secrets: [GITHUB_TOKEN]
+        skip-if__exec-py-code: 'remote_dir_ok()'
+        exec-py-code: 'remote_dir_fix()'
+
+  remote-reset:
+    type: step
+    tag: worktree
+    environments:
+      ssh-docker:
+        where: local
+        timeout: 1h
+        skip-if__exec-py-code: 'remote_reset_ok()'
+        exec-py-code: 'remote_reset_fix()'
+
+  merge-base:
+    type: step
+    tag: worktree
+    environments:
+      ssh-docker:
+        where: local
+        timeout: 1h
+        secrets: [GITHUB_TOKEN]
+        skip-if__exec-py-code: 'merge_base_ok()'
+        exec-py-code: 'merge_base_fix()'
+
+  sync:
+    type: step
+    tag: worktree
+    environments:
+      ssh-docker:
+        where: local
+        timeout: 3h
+        skip-if__exec-py-code: 'sync_ok()'
+        exec-py-code: 'sync_fix()'
+
+  submodules:
+    type: step
+    tag: worktree
+    environments:
+      local:
+      local-docker:
+        where: local
+        timeout: 6h
+        skip-if__exec-py-code: 'submodules_ok()'
+        exec-py-code: 'submodules_fix()'
+      ssh-docker:
+        where: local
+        timeout: 6h
+        secrets: [GITHUB_TOKEN]
+        skip-if__exec-py-code: 'submodules_ok()'
+        exec-py-code: 'submodules_fix()'
+
+  presets:
+    type: step
+    tag: worktree
+    environments:
+      local:
+      local-docker:
+      ssh-docker:
+        where: local
+        timeout: 10m
+        skip-if__exec-py-code: 'presets_ok()'
+        exec-py-code: 'presets_fix()'
+
+  compile-commands:
+    type: step
+    tag: worktree
+    environments:
+      local:
+        skip-if: 'test "$(readlink compile_commands.json)" = "build/$(uname -s)/${BUILD_TYPE}/compile_commands.json"'
+        cmd: 'ln -sfn "build/$(uname -s)/${BUILD_TYPE}/compile_commands.json" compile_commands.json'
+      ssh-docker:
+        where: local
+        skip-if__exec-py-code: 'compile_commands_ok()'
+        exec-py-code: 'compile_commands_fix()'
+
+  configure:
+    # run.py configure(): `cmake --preset` every raise; a build dir that no longer configures (or was
+    # configured with another toolchain) is configured afresh. No skip-if: CMake decides what changed.
+    type: step
+    exec: {py-path: run.py}
+    timeout: 1h
+    log: [stdout, 'file:${LOG_DIR}/${RSRCTL_ENV_NAME}-configure.log']
+    exec-py-code: 'configure()'
+    environments:
+      local: {}
+      local-docker: {}
+      ssh-docker: {}
+
+  # ---------------------------------------------------------------- build and tests (run.py)
+
+  build:
+    type: step
+    exec: &run-py {py-path: run.py}
+    timeout: 4h
+    log: [stdout, 'file:${LOG_DIR}/${RSRCTL_ENV_NAME}-build.log']
+    exec-py-code: 'build()'
+    environments:
+      local: {}
+      local-docker: {}
+      ssh-docker: {}
+
+  smoke:
+    type: step
+    exec: *run-py
+    timeout: 30m
+    log: [stdout, 'file:${LOG_DIR}/${RSRCTL_ENV_NAME}-smoke.log']
+    exec-py-code: 'smoke()'
+    environments:
+      local: {}
+      local-docker: {}
+      ssh-docker: {}
+
+  stateless:
+    type: step
+    exec: *run-py
+    timeout: 3h
+    log: [stdout, 'file:${LOG_DIR}/${RSRCTL_ENV_NAME}-stateless.log']
+    exec-py-code: 'stateless()'
+    environments:
+      local: {}
+      local-docker: {}
+      ssh-docker: {}
+
+  integration:
+    type: step
+    exec: *run-py
+    timeout: 3h
+    log: [stdout, 'file:${LOG_DIR}/${RSRCTL_ENV_NAME}-integration.log']
+    exec-py-code: 'integration()'
+    environments:
+      local-docker: {}
+      ssh-docker: {}
+
+  gtest:
+    type: step
+    exec: *run-py
+    timeout: 4h
+    log: [stdout, 'file:${LOG_DIR}/${RSRCTL_ENV_NAME}-gtest.log']
+    exec-py-code: 'gtest()'
+    environments:
+      local: {}
+      local-docker: {}
+      ssh-docker: {}
+
+  perf:
+    type: step
+    exec: *run-py
+    timeout: 4h
+    log: [stdout, 'file:${LOG_DIR}/${RSRCTL_ENV_NAME}-perf.log']
+    exec-py-code: 'perf()'
+    environments:
+      local-docker: {}          # needs -D BUILD_TYPE=release; the report stays in ci/tmp/rsrctl-perf-report
+      ssh-docker:
+        artifacts:           # pulled to <local-pull-path>/<timestamp>-rsrctl-perf-report
+          - /tmp/rsrctl-perf-report:
+              pull: yes
+              local-pull-path: '${RSRCTL_WORKDIR}/ci/tmp/manual-perf-run/${RSRCTL_ENV_NAME}'
+              critical: no
+              max_size: 500M
+
+  style:
+    type: step
+    exec: *run-py
+    timeout: 2h
+    log: [stdout, 'file:${LOG_DIR}/${RSRCTL_ENV_NAME}-style.log']
+    exec-py-code: 'style()'
+    environments:
+      local-docker: {}
+      ssh-docker: {}

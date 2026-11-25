@@ -1,0 +1,14 @@
+{
+  "lldb.library": "/usr/lib/llvm-22/lib/liblldb.so.1",
+
+  "cmake.configureOnOpen": false,
+  "cmake.configureOnEdit": false,
+
+  "clangd.path": "clangd",
+  "clangd.arguments": ["--background-index"],
+
+  "files.associations": { "*.h": "cpp" },
+  "[cpp]": { "editor.tabSize": 4 },
+  "[c]": { "editor.tabSize": 4 },
+  "[cmake]": { "editor.tabSize": 4 }
+}

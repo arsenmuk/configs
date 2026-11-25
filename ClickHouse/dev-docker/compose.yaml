@@ -1,0 +1,95 @@
+# ClickHouse dev/build container (image from ./Dockerfile) with its own nested Docker daemon; run from this directory.
+#
+# == Samples ==
+# a. Build the image and start the container with defaults (user $USER as 1000:1000, nothing bind-mounted)
+#   docker compose -f compose.yaml -p ch-dev up -d --build
+#
+# b. Same, with the user's uid/gid matching the host (needed for bind-mount permissions on macOS)
+#   DEVUSER_UID=$(id -u) DEVUSER_GID=$(id -g) docker compose -f compose.yaml -p ch-dev up -d --build
+#
+# c. Bind-mount a host dir at the same path inside
+#   BIND_MOUNT_PATH=$HOME/work docker compose -f compose.yaml -p ch-dev up -d
+#
+# d. Bind-mount a host dir at another path inside
+#   BIND_MOUNT_PATH=/data/work BIND_MOUNT_TARGET=/work docker compose -f compose.yaml -p ch-dev up -d
+#
+# e. Open a shell as the dev user
+#   docker exec -it -u "$USER" ch-dev bash
+#
+# f. Talk to the host docker daemon from inside (plain `docker` talks to the nested one)
+#   docker exec -u "$USER" ch-dev sh -c 'DOCKER_HOST=$HOST_DOCKER_HOST docker ps'
+#
+# g. Stop and remove the container (add -v to also drop the nested docker data volume)
+#   docker compose -f compose.yaml -p ch-dev down
+
+x-vars:
+  devuser:          &devuser          ${DEVUSER:-${USER}}                       # user to be used for image
+  devuser-uid:      &devuser-uid      ${DEVUSER_UID:-1000}                      # its uid/gid to match host-system permissions
+  devuser-gid:      &devuser-gid      ${DEVUSER_GID:-1000}
+  host-ccache-dir:  &host-ccache-dir  ${HOST_CCACHE_DIR:-${HOME}/.cache/ccache}
+  host-ccache-cfg:  &host-ccache-cfg  ${HOST_CCACHE_CFG:-${HOME}/.ccache/ccache.conf}
+  llvm-version:     &llvm-version     ${LLVM_VERSION:-22}
+  rust-toolchain:   &rust-toolchain   ${RUST_TOOLCHAIN:-nightly-2026-11-02}
+  image:            &image            ${CH_IMAGE:-ch-dev-rsrctl:latest}
+  container:        &container        ${CH_CONTAINER:-ch-dev}
+
+services:
+  builder:
+    # Optional BIND_MOUNT_PATH -> BIND_MOUNT_TARGET (default: same path): unset picks mount.yaml, set picks mount-bind.yaml.
+    extends: {file: "mount${BIND_MOUNT_PATH:+-bind}.yaml", service: mount}
+    image: *image
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        DEVUSER: *devuser
+        DEVUSER_UID: *devuser-uid
+        DEVUSER_GID: *devuser-gid
+        LLVM_VERSION: *llvm-version
+        RUST_TOOLCHAIN: *rust-toolchain
+    container_name: *container
+    privileged: true
+    init: true
+    volumes:
+      # ccache config from the host; must exist, read-only so the container can't rewrite it.
+      - {type: bind, source: *host-ccache-cfg, target: "/home/${DEVUSER:-${USER}}/.ccache/ccache.conf", read_only: true, bind: {create_host_path: false}}
+      # Not ccache's default dir, so it's used only via cache_dir in the mounted config; must exist.
+      - {type: bind, source: *host-ccache-dir, target: "/home/${DEVUSER:-${USER}}/.ccache-shared", bind: {create_host_path: false}}
+      - {type: volume, source: docker-data, target: /var/lib/docker}
+      - {type: bind, source: /var/run/docker.sock, target: /var/run/host-docker.sock}
+    environment:
+      # Generic names: the image symlinks clang-${LLVM_VERSION} etc. into /usr/local/bin.
+      CC: clang
+      CXX: clang++
+      TZ: Etc/UTC
+      HOST_DOCKER_HOST: unix:///var/run/host-docker.sock
+      # Consumed by the startup script below.
+      DEVUSER: *devuser
+    entrypoint: ["/bin/sh", "-ec"]
+    command:
+      - |
+        # Let DEVUSER (if the image has it) use the host docker socket: add it to a group owning the socket's gid.
+        if [ -S /var/run/host-docker.sock ] && id -u "$$DEVUSER" >/dev/null 2>&1; then
+          gid=$$(stat -c %g /var/run/host-docker.sock)
+          getent group "$$gid" >/dev/null || groupadd -g "$$gid" hostdocker
+          usermod -aG "$$(getent group "$$gid" | cut -d: -f1)" "$$DEVUSER"
+        fi
+        # Leftovers from a previous run of the nested daemon (container restart).
+        rm -f /var/run/docker.pid /var/run/docker.sock /var/run/docker/containerd/containerd.pid
+        # DinD prep (as moby/hack/dind), cgroup v2: leave the root cgroup; retried as a concurrent `docker exec` can race it.
+        if [ -f /sys/fs/cgroup/cgroup.controllers ]; then
+          mkdir -p /sys/fs/cgroup/init
+          while ! {
+            xargs -rn1 < /sys/fs/cgroup/cgroup.procs > /sys/fs/cgroup/init/cgroup.procs 2>/dev/null || :
+            sed -e 's/ / +/g' -e 's/^/+/' < /sys/fs/cgroup/cgroup.controllers > /sys/fs/cgroup/cgroup.subtree_control
+          }; do true; done
+        fi
+        # Shared mount propagation, so mounts made inside nested containers propagate as they would on a normal host.
+        mount --make-rshared /
+        # Fail visibly in `docker logs` (the daemon's own output goes to /tmp/dockerd.log), e.g. a foreign image under the same tag.
+        command -v dockerd >/dev/null || { echo "dockerd not found in image ${CH_IMAGE:-ch-dev-rsrctl:latest}" >&2; exit 127; }
+        exec dockerd >/tmp/dockerd.log 2>&1
+
+volumes:
+  docker-data:
+    name: ${CH_CONTAINER:-ch-dev}-docker   # string concat: an anchor can't be embedded, so the default repeats here

@@ -1,0 +1,30 @@
+services:
+  minio:
+    image: minio/minio
+    ports:
+      - "11111:11111"   # S3 API
+      - "11112:11112"   # Console UI
+    environment:
+      MINIO_ROOT_USER: clickhouse
+      MINIO_ROOT_PASSWORD: clickhouse
+    volumes:
+      - ./minio-data:/data
+    command: server /data --address ":11111" --console-address ":11112"
+    healthcheck:
+      # test: ["CMD", "mc", "ready", "local"]
+      test: ["CMD", "curl", "-f", "http://localhost:11111/minio/health/live"]
+      interval: 2s
+      timeout: 5s
+      retries: 10
+
+  minio-init:
+    image: minio/mc
+    depends_on:
+      minio:
+        condition: service_healthy
+    entrypoint: >
+      sh -c "
+        mc alias set local http://minio:11111 clickhouse clickhouse &&
+        mc mb --ignore-existing local/mybucket &&
+        echo 'Bucket mybucket created successfully'
+      "

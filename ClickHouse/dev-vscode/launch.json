@@ -1,0 +1,108 @@
+{
+  "version": "0.2.0",
+  "configurations": [
+    {
+      "name": "server",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${command:cmake.buildDirectory}/programs/clickhouse-server",
+      "args": [
+        "--config-file=${input:serverConfig}"
+      ],
+      "cwd": "${workspaceFolder}/tmp/server",
+      "stopOnEntry": false,
+      "preRunCommands": [
+        "process handle SIGUSR1 -s false -n false -p true",
+        "process handle SIGUSR2 -s false -n false -p true",
+        "process handle SIG33 -s false -n false -p true",
+        "process handle SIG34 -s false -n false -p true",
+        "process handle SIGCHLD -s false -n false -p true",
+        "process handle SIGCONT -s false -n false -p true",
+        "process handle SIGPIPE -s false -n false -p true",
+        "process handle SIGWINCH -s false -n false -p true",
+        "process handle SIGURG -s false -n false -p true",
+        "process handle SIGPROF -s false -n false -p true",
+        "process handle SIGALRM -s false -n false -p true"
+      ],
+      "env": {
+        "CLICKHOUSE_WATCHDOG_ENABLE": "0"
+      }
+    },
+    {
+      "name": "attach to server",
+      "type": "lldb",
+      "request": "attach",
+      "program": "${command:cmake.buildDirectory}/programs/clickhouse-server",
+      "pid": "${command:pickProcess}",
+      "postRunCommands": [
+        "process handle SIGUSR1 -s false -n false -p true",
+        "process handle SIGUSR2 -s false -n false -p true",
+        "process handle SIG33 -s false -n false -p true",
+        "process handle SIG34 -s false -n false -p true",
+        "process handle SIGCHLD -s false -n false -p true"
+      ]
+    },
+    {
+      "name": "client",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${command:cmake.buildDirectory}/programs/clickhouse-client",
+      "args": [
+        "--query", "${input:query}"
+      ],
+      "cwd": "${workspaceFolder}/tmp/server",
+      "stopOnEntry": false
+    },
+    {
+      "name": "local",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${command:cmake.buildDirectory}/programs/clickhouse-local",
+      "args": [
+        "--query", "${input:query}"
+      ],
+      "cwd": "${workspaceFolder}/tmp/server",
+      "stopOnEntry": false
+    },
+    {
+      "name": "unit tests",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${command:cmake.buildDirectory}/src/unit_tests_dbms",
+      "args": [
+        "--gtest_filter=${input:gtestFilter}"
+      ],
+      "cwd": "${workspaceFolder}"
+    },
+    {
+      "name": "benchmark",
+      "type": "lldb",
+      "request": "launch",
+      "program": "${command:cmake.buildDirectory}/programs/clickhouse-benchmark",
+      "args": [
+        "--query", "${input:query}"
+      ],
+      "cwd": "${workspaceFolder}"
+    }
+  ],
+  "inputs": [
+    {
+      "id": "serverConfig",
+      "type": "promptString",
+      "description": "server config (e.g. a test-envs/*/ch-config.xml from the configs repo)",
+      "default": "${workspaceFolder}/programs/server/config.xml"
+    },
+    {
+      "id": "query",
+      "type": "promptString",
+      "description": "SQL query to execute",
+      "default": "SELECT 1"
+    },
+    {
+      "id": "gtestFilter",
+      "type": "promptString",
+      "description": "Google Test filter (e.g. *MyTest*)",
+      "default": "-AITestFixture.*"
+    }
+  ]
+}

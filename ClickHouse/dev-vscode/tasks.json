@@ -1,0 +1,64 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "Build (active preset)",
+      "type": "cmake",
+      "command": "build",
+      "group": {
+        "kind": "build",
+        "isDefault": true
+      },
+      "problemMatcher": "$gcc"
+    },
+    {
+      "label": "Build target...",
+      "type": "cmake",
+      "command": "build",
+      "targets": ["${input:buildTarget}"],
+      "group": "build",
+      "problemMatcher": "$gcc"
+    },
+    {
+      "label": "Run stateless tests",
+      "type": "shell",
+      "command": "clickhouse-test ${input:testSelector} 2>&1 | tee ${workspaceFolder}/tmp/test_stateless.log",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "Run integration tests",
+      "type": "shell",
+      "command": "python3 -m ci.praktika run \"integration\" --test ${input:testSelector} 2>&1 | tee ${workspaceFolder}/tmp/test_integration.log",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "group": "test",
+      "problemMatcher": []
+    },
+    {
+      "label": "Style check",
+      "type": "shell",
+      "command": "python3 -m ci.praktika run \"Style check\" 2>&1 | tee ${workspaceFolder}/tmp/style_check.log",
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "problemMatcher": []
+    }
+  ],
+  "inputs": [
+    {
+      "id": "buildTarget",
+      "type": "promptString",
+      "description": "CMake target to build (e.g. clickhouse-server, clickhouse-client)"
+    },
+    {
+      "id": "testSelector",
+      "type": "promptString",
+      "description": "Test name or selector pattern"
+    }
+  ]
+}

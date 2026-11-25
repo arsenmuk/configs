@@ -1,0 +1,9 @@
+<clickhouse>
+  <named_collections>
+    <s3_conn>
+      <url>http://localhost:11111/test/</url>
+      <access_key_id>clickhouse</access_key_id>
+      <secret_access_key>clickhouse</secret_access_key>
+    </s3_conn>
+  </named_collections>
+</clickhouse>

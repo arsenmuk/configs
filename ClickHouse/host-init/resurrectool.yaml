@@ -1,0 +1,53 @@
+# == Samples ==
+# a. Initialize the host
+#   resurrectool raise --assets resurrectool.yaml --host ubuntu@NEWVM -y
+#
+# b. Assess only
+#   resurrectool raise --assets resurrectool.yaml --host ubuntu@NEWVM --check
+
+vars:
+  RSRCTL_REMOTE_WORKDIR: /
+  CCACHE_CONF: ${RSRCTL_ASSETS}/../../ccache/ccache.conf
+  AS_USER: sudo -n -u ${USER}
+
+assets:
+  admin:
+    type: step
+    skip-if: 'sudo -n true'
+    cmd: 'echo "$(id -un) has no passwordless sudo" >&2; exit 1'
+
+  packages:
+    type: step
+    timeout: 30m
+    skip-if: 'command -v rsync && docker compose version && docker buildx version'
+    cmd: 'sudo -n apt-get update -q && sudo -n DEBIAN_FRONTEND=noninteractive apt-get install -yq rsync docker.io docker-compose-v2 docker-buildx'
+
+  kernel:   # integration tests: docker-in-docker networking and many inotify users
+    type: step
+    skip-if: 'lsmod | grep -qw br_netfilter && lsmod | grep -qw ip_tables && test "$(cat /proc/sys/fs/inotify/max_user_instances)" -ge 1024'
+    cmd: |
+      set -e
+      printf 'br_netfilter\nip_tables\n' | sudo -n tee /etc/modules-load.d/ch-dev.conf >/dev/null
+      sudo -n modprobe br_netfilter
+      sudo -n modprobe ip_tables
+      printf 'fs.inotify.max_user_instances = 1024\nfs.inotify.max_user_watches = 1048576\n' | sudo -n tee /etc/sysctl.d/90-ch-dev.conf >/dev/null
+      sudo -n sysctl -q --system
+
+  user:
+    type: step
+    skip-if: 'id -nG ${USER} 2>/dev/null | grep -qw docker && sudo -n test -f /etc/sudoers.d/${USER} && { ! test -s ~/.ssh/authorized_keys || ${AS_USER} test -s /home/${USER}/.ssh/authorized_keys; }'
+    # keys are copied only if the admin logs in by key (Tailscale SSH needs none: its ACLs decide)
+    cmd: |
+      set -e
+      id -u ${USER} >/dev/null 2>&1 || sudo -n useradd -m -s /bin/bash ${USER}
+      sudo -n usermod -aG docker ${USER}
+      echo "${USER} ALL=(ALL) NOPASSWD:ALL" | sudo -n tee /etc/sudoers.d/${USER} >/dev/null
+      sudo -n chmod 0440 /etc/sudoers.d/${USER}
+      ${AS_USER} mkdir -p -m 0700 /home/${USER}/.ssh
+      ${AS_USER} test -s /home/${USER}/.ssh/authorized_keys || cat ~/.ssh/authorized_keys | ${AS_USER} tee /home/${USER}/.ssh/authorized_keys >/dev/null
+
+  ccache:
+    type: step
+    where: local
+    skip-if: 'ssh ${RSRCTL_HOST} "${AS_USER} cmp -s - /home/${USER}/.ccache/ccache.conf && ${AS_USER} test -d /home/${USER}/.cache/ccache" < ${CCACHE_CONF}'
+    cmd: 'ssh ${RSRCTL_HOST} "${AS_USER} mkdir -p /home/${USER}/.ccache /home/${USER}/.cache/ccache && ${AS_USER} tee /home/${USER}/.ccache/ccache.conf >/dev/null" < ${CCACHE_CONF}'

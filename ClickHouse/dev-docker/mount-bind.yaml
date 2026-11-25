@@ -1,0 +1,8 @@
+# Base for compose.yaml's `extends` when BIND_MOUNT_PATH is set: bind-mount it into the container.
+services:
+  mount:
+    volumes:
+      - type: bind
+        source: ${BIND_MOUNT_PATH}
+        target: ${BIND_MOUNT_TARGET:-${BIND_MOUNT_PATH}}
+        bind: {create_host_path: true}

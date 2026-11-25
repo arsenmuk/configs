@@ -1,0 +1,25 @@
+// VS Code Dev Container on the same image/compose as resurrectool's docker envs.
+// Paths are relative to this file. compose.yaml bind-mounts BIND_MOUNT_PATH (the dir holding the
+// checkouts) at the same path, so set it in the env VS Code is started from, e.g.
+//   BIND_MOUNT_PATH=<dir with the checkouts> DEVUSER_UID=$(id -u) DEVUSER_GID=$(id -g) code <worktree>
+{
+  "name": "ch-dev",
+  "dockerComposeFile": ["../dev-docker/compose.yaml"],
+  "service": "builder",
+  "remoteUser": "${localEnv:USER}",
+  "workspaceFolder": "${localWorkspaceFolder}",
+  "shutdownAction": "none",
+  "overrideCommand": false,
+  "customizations": {
+    "vscode": {
+      "extensions": [
+        "llvm-vs-code-extensions.vscode-clangd",
+        "ms-python.python",
+        "ms-vscode.cmake-tools",
+        "vadimcn.vscode-lldb",
+        "GitHub.vscode-pull-request-github",
+        "anthropic.claude-code"
+      ]
+    }
+  }
+}

@@ -1,0 +1,12 @@
+# Links this repo's configs into $HOME. Sources are relative to this file.
+#   resurrectool raise --assets resurrectool.yaml -y
+
+assets:
+  zshrc:        {type: path, delivery-method: symlink, target-path: '${HOME}/.zshrc',                   local-source-path: zsh/_zshrc}
+  bashrc:       {type: path, delivery-method: symlink, target-path: '${HOME}/.bashrc',                  local-source-path: bash/_bashrc}
+  bash-profile: {type: path, delivery-method: symlink, target-path: '${HOME}/.bash_profile',            local-source-path: bash/_bash_profile}
+  vimrc:        {type: path, delivery-method: symlink, target-path: '${HOME}/.vimrc',                   local-source-path: vim/_vimrc}
+  tmux:         {type: path, delivery-method: symlink, target-path: '${HOME}/.tmux.conf',               local-source-path: tmux/_tmux.conf}
+  ccache:       {type: path, delivery-method: symlink, target-path: '${HOME}/.ccache/ccache.conf',      local-source-path: ccache/ccache.conf}
+  opencode-tui: {type: path, delivery-method: symlink, target-path: '${HOME}/.config/opencode/tui.json',   local-source-path: opencode/tui.json}
+  nvim:         {type: path, delivery-method: symlink, target-path: '${HOME}/.config/nvim',             local-source-path: [nvim/init.lua]}

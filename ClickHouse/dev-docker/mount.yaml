@@ -1,0 +1,3 @@
+# Base for compose.yaml's `extends` when BIND_MOUNT_PATH is unset: no bind mount.
+services:
+  mount: {}
