@@ -49,5 +49,5 @@ assets:
   ccache:
     type: step
     where: local
-    skip-if: 'ssh ${RSRCTL_HOST} "${AS_USER} cmp -s - /home/${USER}/.ccache/ccache.conf && ${AS_USER} test -d /home/${USER}/.cache/ccache" < ${CCACHE_CONF}'
-    cmd: 'ssh ${RSRCTL_HOST} "${AS_USER} mkdir -p /home/${USER}/.ccache /home/${USER}/.cache/ccache && ${AS_USER} tee /home/${USER}/.ccache/ccache.conf >/dev/null" < ${CCACHE_CONF}'
+    skip-if: 'ssh ${RSRCTL_HOST} "${AS_USER} cmp -s - /home/${USER}/.ccache/ccache.conf && ${AS_USER} test -d /home/${USER}/.ccache-shared" < ${CCACHE_CONF}'
+    cmd: 'ssh ${RSRCTL_HOST} "${AS_USER} mkdir -p /home/${USER}/.ccache /home/${USER}/.ccache-shared && ${AS_USER} tee /home/${USER}/.ccache/ccache.conf >/dev/null" < ${CCACHE_CONF}'
