@@ -57,6 +57,9 @@ compinit
 # End of Docker CLI completions
 
 export PATH="/opt/homebrew/opt/llvm@21/bin:$HOME/.local/bin:$HOME/.cargo/bin:$PATH"
+# scripts of `pip install --user` (nvtour, ...): the user base of the
+# default python3, so it follows a Python upgrade (~/Library/Python/3.X/bin)
+path=("$(python3 -m site --user-base)/bin" $path)
 export EDITOR=$(which vim)
 
 # machine/private overrides (secrets, history location, local tools)
