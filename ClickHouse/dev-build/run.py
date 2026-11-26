@@ -8,6 +8,7 @@
 # resurrectool constraint: only top-level imports and defs, and no column-0 lines inside bodies.
 # Resolved vars arrive as globals.
 
+import hashlib
 import os
 import re
 import shlex
@@ -77,24 +78,33 @@ def _run_env():
 
 
 def _run_tee(argv, env):
-    """Run with live output; returns (rc, the last 200 output lines)."""
+    """Run with live output; returns (rc, the last 200 output lines, ninja's FAILED: lines)."""
     argv = [str(a) for a in argv]
     _run_say('$ ' + shlex.join(argv))
-    tail = []
+    tail, failed = [], []
     p = subprocess.Popen(argv, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
     for raw in p.stdout:
         line = raw.decode(errors='replace')
         sys.stdout.write(line)
         sys.stdout.flush()
         tail = (tail + [line])[-200:]
-    return p.wait(), tail
+        if line.startswith('FAILED:'):
+            failed.append(line)
+    return p.wait(), tail, failed
 
 
 def _run_ninja(targets):
+    """Build `targets`. Ninja regenerates the build dir by itself when a CMake input changed (configure
+    is skipped while nothing did); if that regeneration fails, the build dir is configured the way the
+    configure step does it (afresh if it must) and the build retried once."""
     env = _run_env()
     env['NINJA_STATUS'] = '[%f/%t %es | %r run] '
     argv = ['cmake', '--build', _run_build_dir(), '--target', *targets]
-    rc, _ = _run_tee(argv, env)
+    rc, _, failed = _run_tee(argv, env)
+    if rc and any(re.match(r'FAILED: (\[code=\d+\] )?build\.ninja\b', f) for f in failed):
+        _run_say('### build: CMake could not regenerate the build dir, configuring it')
+        configure()
+        rc, _, _ = _run_tee(argv, env)
     if rc:
         raise RuntimeError(f'command failed (exit {rc}): {shlex.join(str(a) for a in argv)}')
 
@@ -143,26 +153,104 @@ def _run_toolchain_changed(d, env):
     return ''
 
 
+def _run_configure_stamp():
+    """What `cmake --preset` takes besides the sources and the toolchain: the preset file and the build type."""
+    presets = _run_repo() / 'CMakePresets.json'
+    h = hashlib.sha256(presets.read_bytes() if presets.is_file() else b'')
+    h.update(b'\0' + _run_build_type().encode())
+    return h.hexdigest()
+
+
+def _run_regen_inputs(d):
+    """The inputs of ninja's `build build.ninja: RERUN_CMAKE ...` edge, i.e. every file CMake read: the
+    CMakeLists.txt / *.cmake files, configure_file() templates, CMakeFiles/cmake.verify_globs. None if
+    the edge is not there."""
+    data = (d / 'build.ninja').read_bytes()
+    i = data.find(b'\nbuild build.ninja')
+    if i < 0:
+        return None
+    j = data.find(b'\n', i + 1)
+    line = data[i + 1:j if j >= 0 else len(data)].decode(errors='replace')
+    _, sep, deps = line.partition(': RERUN_CMAKE')
+    if not sep:
+        return None
+    out = []
+    for tok in re.split(r'(?<!\$) ', deps):
+        if tok and tok not in ('|', '||'):
+            p = Path(tok.replace('$ ', ' ').replace('$:', ':').replace('$$', '$'))
+            out.append(p if p.is_absolute() else d / p)
+    return out
+
+
+def _run_cmake_inputs_changed(d, env):
+    """Why ninja would re-run CMake in `d`, by ninja's own rule: a regeneration input is newer than
+    build.ninja. Globbed source dirs are re-checked first the way ninja does it (VerifyGlobs.cmake touches
+    cmake.verify_globs on a mismatch). '' if nothing changed."""
+    verify = d / 'CMakeFiles' / 'VerifyGlobs.cmake'
+    if verify.is_file():
+        p = subprocess.run(['cmake', '-P', str(verify)], env=env, capture_output=True, text=True)
+        if p.returncode:
+            return f'{verify} failed (exit {p.returncode})'
+    inputs = _run_regen_inputs(d)
+    if inputs is None:
+        return 'build.ninja has no CMake regeneration rule'
+    built = (d / 'build.ninja').stat().st_mtime_ns
+    for f in inputs:
+        try:
+            if f.stat().st_mtime_ns > built:
+                return f'{f} changed'
+        except OSError:
+            return f'{f} is missing'
+    return ''
+
+
+def configure_ok():
+    """skip-if of configure: the build dir is configured, by this preset and build type, with the same
+    toolchain, and none of CMake's inputs changed since. Then `cmake --preset` would only spend a minute
+    rewriting build.ninja; whatever changes later (a CMakeLists.txt, a new source in a globbed dir) ninja
+    regenerates by itself in the build step."""
+    if _run_v('RECONFIGURE') in ('1', 'true', 'yes'):
+        return False
+    d = _run_repo() / 'build' / _run_os() / _run_build_type()
+    stamp = d / '.rsrctl-configure'
+    if not ((d / 'build.ninja').is_file() and (d / 'CMakeCache.txt').is_file() and stamp.is_file()):
+        return False
+    if stamp.read_text().strip() != _run_configure_stamp():
+        _run_say('configure: the preset or build type changed since the last configure')
+        return False
+    env = _run_env()
+    why = _run_toolchain_changed(d, env) or _run_cmake_inputs_changed(d, env)
+    if why:
+        _run_say(f'configure: {why}')
+        return False
+    return True
+
+
 def configure():
-    """`cmake --preset <BUILD_TYPE>` on every raise: CMake itself decides what changed. The build dir is
-    derived state: when it does not configure (options cached from an older source, a moved checkout...)
-    or the toolchain differs from the one it was configured with, it is configured afresh (`--fresh`
-    drops only the cache: objects and ccache stay, so only what really changed rebuilds)."""
+    """`cmake --preset <BUILD_TYPE>` (skipped by configure_ok() while nothing it depends on changed). The
+    build dir is derived state: when it does not configure (options cached from an older source, a moved
+    checkout...) or the toolchain differs from the one it was configured with, it is configured afresh
+    (`--fresh` drops only the cache: objects and ccache stay, so only what really changed rebuilds). A
+    successful configure leaves the stamp configure_ok() compares against."""
     env = _run_env()
     d = _run_repo() / 'build' / _run_os() / _run_build_type()
     argv = ['cmake', '--preset', _run_build_type()]
     why = 'RECONFIGURE=1' if _run_v('RECONFIGURE') in ('1', 'true', 'yes') else _run_toolchain_changed(d, env)
+    stamp = d / '.rsrctl-configure'
+    stamp.unlink(missing_ok=True)
     if not why:
-        rc, _ = _run_tee(argv, env)
+        rc, _, _ = _run_tee(argv, env)
         if rc == 0:
+            stamp.write_text(_run_configure_stamp() + '\n')
             return
         if not (d / 'CMakeCache.txt').is_file():
             raise RuntimeError(f'cmake --preset failed (exit {rc}) on a new build dir: the sources do not configure')
         why = 'the existing build dir does not configure'
     _run_say(f'### configure --fresh: {why}')
-    rc, _ = _run_tee(argv + ['--fresh'], env)
+    rc, _, _ = _run_tee(argv + ['--fresh'], env)
     if rc:
         raise RuntimeError(f'cmake --preset --fresh failed (exit {rc}): the sources do not configure')
+    stamp.write_text(_run_configure_stamp() + '\n')
 
 
 
@@ -222,11 +310,6 @@ def _run_smoke_reference():
     return '1\n1\n3\n6\n'
 
 
-def _run_default_smoke_tests():
-    return ['00001_select_1', '00027_argMinMax', '00069_date_arithmetic',
-            '00119_storage_join', '00153_transform', '00202_cross_join']
-
-
 def _run_with_server(body):
     """Start a throwaway server from the built binary on free ports, call body(exe, config, env),
     then scan its log for <Fatal> and always stop it."""
@@ -275,7 +358,9 @@ def _run_clickhouse_test(exe, config, env, tests):
 
 
 def smoke():
-    tests = _run_list('SMOKE_TESTS') or _run_default_smoke_tests()
+    tests = _run_list('SMOKE_TESTS')
+    if not tests:
+        raise RuntimeError('SMOKE_TESTS is empty: pass -D SMOKE_TESTS=<test,...>')
 
     def body(exe, config, env):
         port = env['CLICKHOUSE_PORT_TCP']

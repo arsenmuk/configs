@@ -31,27 +31,17 @@ vars:
   RSRCTL_CONTAINER: resurrect-clickhouse-${RSRCTL_WORKDIR_NAME}
   RSRCTL_CONTAINER_USER: ${USER}
 
-  RSRCTL_WORKDIR:               # local dir where the target ClickHouse checkout is at
-  RSRCTL_REMOTE_WORKDIR:        # remote dir where the target ClickHOuse checkout is at on VM
   # dir holding the checkouts on the docker host, bind-mounted at the same path; docker-ssh works in WORK_ROOT/<workdir name>
   WORK_ROOT:
   CH_IMAGE: ch-dev-rsrctl:latest
   # ---- remote project dir (repo.py)
   GITHUB_TOKEN: secret()
   REMOTE_MASTERDIR:               # clone under WORK_ROOT (same path on the host and in the container); if set, remote-master-checkout clones it when missing, else only read; unset: remote-dir clones from origin
-  SUBMODULE_PARALLEL_JOBS: '16'
   BUILD_TYPE: debug               # docker-ssh: release (its env vars); -D BUILD_TYPE=... wins
-  RECONFIGURE: '0'                # 1 = force cmake --fresh (otherwise only when the build dir does not configure / the toolchain changed)
   DEEP_CLEAN: '0'                 # 1 = remote-reset also removes ignored files (keeps build/, ci/tmp); submodules: git clean -ffdx in each
-  # ---- build and tests (run.py)
-  BUILD_TARGET: clickhouse        # build step targets, comma/space separated
-  SMOKE_TESTS: ''                 # empty = the built-in 6 stateless tests
-  STATELESS_TESTS: ''             # required by stateless
-  INTEGRATION_TESTS: ''           # required by integration
-  GTESTS: ''                      # gtest filter patterns; empty = all but -AITestFixture.*
-  PERF_TESTS: ''                  # ONE tests/performance/*.xml substring; empty = the job's batch
-  STYLE_CHECKS: ''                # check_style.py sub-check substrings, one run each; empty = all
-  LOG_DIR: ${RSRCTL_WORKDIR}/build/rsrctl-logs   # local host; one file per env + step
+  # ---- local worktrees (create-local-worktree, clangd-repack)
+  WORKTREE_SLUG: ''               # required: the new worktree is <master>-<slug>
+  WORKTREE_DIR: ${RSRCTL_WORKDIR}/../${RSRCTL_WORKDIR_NAME}-${WORKTREE_SLUG}
 
 environments:
   local: {}
@@ -252,8 +242,6 @@ assets:
       ssh-docker:
         exec-sh-code: 'wait_docker 60 || { echo "nested Docker daemon is unavailable (see /tmp/dockerd.log)" >&2; exit 1; }'
 
-  # ---------------------------------------------------------------- remote project dir (repo.py)
-
   work-root:
     type: step
     tag: worktree
@@ -269,6 +257,8 @@ assets:
   remote-master-checkout:
     type: step
     tag: worktree
+    vars:
+      SUBMODULE_PARALLEL_JOBS: '16'   # git submodule update -j
     environments:
       ssh-docker:
         where: local
@@ -322,6 +312,8 @@ assets:
   submodules:
     type: step
     tag: worktree
+    vars:
+      SUBMODULE_PARALLEL_JOBS: '16'   # git submodule update -j
     environments:
       local:
       local-docker:
@@ -361,25 +353,30 @@ assets:
         exec-py-code: 'compile_commands_fix()'
 
   configure:
-    # run.py configure(): `cmake --preset` every raise; a build dir that no longer configures (or was
-    # configured with another toolchain) is configured afresh. No skip-if: CMake decides what changed.
+    # run.py configure(): `cmake --preset`; a build dir that no longer configures (or was configured with
+    # another toolchain) is configured afresh. Skipped while the build dir is configured by the same preset
+    # and toolchain and no CMake input changed since (ninja's own regeneration rule); later CMake changes
+    # ninja regenerates by itself in the build step. -D RECONFIGURE=1 forces it (`--fresh`).
     type: step
+    vars:
+      RECONFIGURE: '0'            # 1 = force cmake --fresh (otherwise only when the build dir does not configure / the toolchain changed)
     exec: {py-path: run.py}
     timeout: 1h
-    log: [stdout, 'file:${LOG_DIR}/${RSRCTL_ENV_NAME}-configure.log']
+    skip-if__exec-py-code: 'configure_ok()'
     exec-py-code: 'configure()'
     environments:
       local: {}
       local-docker: {}
       ssh-docker: {}
 
-  # ---------------------------------------------------------------- build and tests (run.py)
+  # build and tests (run.py)
 
   build:
     type: step
+    vars:
+      BUILD_TARGET: clickhouse    # targets, comma/space separated
     exec: &run-py {py-path: run.py}
     timeout: 4h
-    log: [stdout, 'file:${LOG_DIR}/${RSRCTL_ENV_NAME}-build.log']
     exec-py-code: 'build()'
     environments:
       local: {}
@@ -388,9 +385,10 @@ assets:
 
   smoke:
     type: step
+    vars:
+      SMOKE_TESTS: 00001_select_1,00027_argMinMax,00069_date_arithmetic,00119_storage_join,00153_transform,00202_cross_join
     exec: *run-py
     timeout: 30m
-    log: [stdout, 'file:${LOG_DIR}/${RSRCTL_ENV_NAME}-smoke.log']
     exec-py-code: 'smoke()'
     environments:
       local: {}
@@ -399,9 +397,10 @@ assets:
 
   stateless:
     type: step
+    vars:
+      STATELESS_TESTS: ''         # required
     exec: *run-py
     timeout: 3h
-    log: [stdout, 'file:${LOG_DIR}/${RSRCTL_ENV_NAME}-stateless.log']
     exec-py-code: 'stateless()'
     environments:
       local: {}
@@ -410,9 +409,10 @@ assets:
 
   integration:
     type: step
+    vars:
+      INTEGRATION_TESTS: ''       # required
     exec: *run-py
     timeout: 3h
-    log: [stdout, 'file:${LOG_DIR}/${RSRCTL_ENV_NAME}-integration.log']
     exec-py-code: 'integration()'
     environments:
       local-docker: {}
@@ -420,9 +420,10 @@ assets:
 
   gtest:
     type: step
+    vars:
+      GTESTS: ''                  # gtest filter patterns; empty = all but -AITestFixture.*
     exec: *run-py
     timeout: 4h
-    log: [stdout, 'file:${LOG_DIR}/${RSRCTL_ENV_NAME}-gtest.log']
     exec-py-code: 'gtest()'
     environments:
       local: {}
@@ -431,9 +432,10 @@ assets:
 
   perf:
     type: step
+    vars:
+      PERF_TESTS: ''              # ONE tests/performance/*.xml substring; empty = the job's batch
     exec: *run-py
     timeout: 4h
-    log: [stdout, 'file:${LOG_DIR}/${RSRCTL_ENV_NAME}-perf.log']
     exec-py-code: 'perf()'
     environments:
       local-docker: {}          # needs -D BUILD_TYPE=release; the report stays in ci/tmp/rsrctl-perf-report
@@ -447,10 +449,69 @@ assets:
 
   style:
     type: step
+    vars:
+      STYLE_CHECKS: ''            # check_style.py sub-check substrings, one run each; empty = all
     exec: *run-py
     timeout: 2h
-    log: [stdout, 'file:${LOG_DIR}/${RSRCTL_ENV_NAME}-style.log']
     exec-py-code: 'style()'
     environments:
       local-docker: {}
       ssh-docker: {}
+
+  # --- Not ClickHouse or build related, but a very handy shortcut to create worktrees
+  # From the master checkout: resurrectool raise --assets resurrectool.yaml --env=local -y --steps tag:worktree-init -D WORKTREE_SLUG=<slug> [-D WORKTREE_BRANCH=..] [-D WORKTREE_BASE=..]
+  create-local-worktree:
+    type: step
+    tag: worktree-init
+    vars:
+      WORKTREE_BRANCH: ${WORKTREE_SLUG}
+      WORKTREE_BASE: origin/master
+      SUBMODULE_PARALLEL_JOBS: '16'
+    exec:
+      py-path: run.py
+      py-body: |
+        import os
+        import subprocess
+
+        def create_local_worktree():
+            if not WORKTREE_SLUG:
+                raise RuntimeError('pass -D WORKTREE_SLUG=<slug>')
+            env = dict(os.environ, B=WORKTREE_BRANCH, D=WORKTREE_DIR, BASE=WORKTREE_BASE)
+            subprocess.run("""
+                set -e
+                if git rev-parse --verify -q "refs/heads/$B" >/dev/null; then
+                  git worktree add "$D" "$B"
+                elif git rev-parse --verify -q "refs/remotes/origin/$B" >/dev/null; then
+                  git worktree add --track -b "$B" "$D" "origin/$B"
+                else
+                  git worktree add --no-track -b "$B" "$D" "$BASE"
+                fi
+                cp -Rc .git/modules ".git/worktrees/$(basename "$D")/modules"
+                """, shell=True, check=True, env=env)
+            # the new worktree is empty: run the local fixes there directly
+            globals()['RSRCTL_WORKDIR'] = WORKTREE_DIR
+            os.chdir(WORKTREE_DIR)
+            submodules_fix()
+            presets_fix()
+            os.symlink(f'build/{os.uname().sysname}/{BUILD_TYPE}/compile_commands.json', 'compile_commands.json')
+            configure()
+    timeout: 1h
+    environments:
+      local:
+        skip-if: 'test -d ${WORKTREE_DIR}'
+        exec-py-code: 'create_local_worktree()'
+
+  clangd-repack:
+    # seed the worktree's clangd index from the master's (paths re-rooted)
+    type: step
+    tag: worktree-init
+    exec: {py-path: worktree.py, py-venv: '${PY_VENV}', py-dependencies: [xxhash]}
+    vars:
+      CLANGD_DIR: ${WORKTREE_DIR}
+      CLANGD_INDEX_SOURCE: ''     # empty = the main worktree of CLANGD_DIR
+      CLANGD_REPACK_FORCE: '0'    # 1 = repack again over an existing index
+    timeout: 30m
+    environments:
+      local:
+        skip-if__exec-py-code: 'clangd_repack_ok()'
+        exec-py-code: 'clangd_repack()'
