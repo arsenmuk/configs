@@ -51,3 +51,27 @@ assets:
     where: local
     skip-if: 'ssh ${RSRCTL_HOST} "${AS_USER} cmp -s - /home/${USER}/.ccache/ccache.conf && ${AS_USER} test -d /home/${USER}/.ccache-shared" < ${CCACHE_CONF}'
     cmd: 'ssh ${RSRCTL_HOST} "${AS_USER} mkdir -p /home/${USER}/.ccache /home/${USER}/.ccache-shared && ${AS_USER} tee /home/${USER}/.ccache/ccache.conf >/dev/null" < ${CCACHE_CONF}'
+
+  dev-slice:   # every docker container in dev.slice: memory capped at a share of RAM, CPU below the host's own services
+    type: step
+    vars:
+      DEV_SLICE_MEMORY_MAX: 80%     # systemd: share of physical RAM
+      DEV_SLICE_CPU_WEIGHT: '20'    # system.slice and user.slice have 100
+    skip-if: |
+      printf '[Slice]\nMemoryMax=%s\nCPUWeight=%s\n' '${DEV_SLICE_MEMORY_MAX}' '${DEV_SLICE_CPU_WEIGHT}' | cmp -s - /etc/systemd/system/dev.slice \
+        && python3 -c 'import json, sys; sys.exit(json.load(open("/etc/docker/daemon.json")).get("cgroup-parent") != "dev.slice")'
+    cmd: |
+      set -e
+      docker info 2>/dev/null | grep -q 'Cgroup Driver: systemd' || { echo "docker does not use the systemd cgroup driver, dev.slice needs it" >&2; exit 1; }
+      printf '[Slice]\nMemoryMax=%s\nCPUWeight=%s\n' '${DEV_SLICE_MEMORY_MAX}' '${DEV_SLICE_CPU_WEIGHT}' | sudo -n tee /etc/systemd/system/dev.slice >/dev/null
+      sudo -n systemctl daemon-reload
+      sudo -n systemctl set-property --runtime dev.slice MemoryMax=${DEV_SLICE_MEMORY_MAX} CPUWeight=${DEV_SLICE_CPU_WEIGHT}
+      if ! python3 -c 'import json, sys; sys.exit(json.load(open("/etc/docker/daemon.json")).get("cgroup-parent") != "dev.slice")' 2>/dev/null; then
+        if [ -n "$(docker ps -q)" ]; then
+          echo "docker must restart to apply cgroup-parent; stop these containers first:" >&2
+          docker ps >&2
+          exit 1
+        fi
+        sudo -n python3 -c 'import json, os; p = "/etc/docker/daemon.json"; c = json.load(open(p)) if os.path.exists(p) else {}; c["cgroup-parent"] = "dev.slice"; open(p, "w").write(json.dumps(c, indent=2) + "\n")'
+        sudo -n systemctl restart docker
+      fi
