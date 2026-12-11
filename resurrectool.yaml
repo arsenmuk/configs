@@ -10,3 +10,13 @@ assets:
   ccache:       {type: path, delivery-method: symlink, target-path: '${HOME}/.ccache/ccache.conf',      local-source-path: ccache/ccache.conf}
   opencode-tui: {type: path, delivery-method: symlink, target-path: '${HOME}/.config/opencode/tui.json',   local-source-path: opencode/tui.json}
   nvim:         {type: path, delivery-method: symlink, target-path: '${HOME}/.config/nvim',             local-source-path: [nvim/init.lua]}
+
+  clangd:
+    type: path
+    delivery-method: symlink
+    target-path: '${CLANGD_USER_CONFIG_DIR}/clangd/config.yaml'
+    local-source-path: clangd/config.yaml
+    environments:
+      local:
+        Darwin: { vars: { CLANGD_USER_CONFIG_DIR: '${HOME}/Library/Preferences' } }
+        Linux:  { vars: { CLANGD_USER_CONFIG_DIR: '${HOME}/.config' } }

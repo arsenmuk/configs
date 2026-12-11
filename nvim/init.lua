@@ -468,14 +468,10 @@ require('lazy').setup({
       -- manually setting up some LSPs to prevent Mason fiddling with it
       local servers = {
         clangd = {
+          -- flag-only options; everything else is in clangd/config.yaml (user config)
           cmd = {
             'clangd',
-            '--j=16',
-            '--background-index',
-            '--clang-tidy',
             '--pch-storage=memory',
-            '--header-insertion=never',
-            '--function-arg-placeholders=false',
             '--completion-style=bundled',
           },
         },

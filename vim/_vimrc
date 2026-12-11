@@ -109,9 +109,6 @@ if g:register_clangd && executable('clangd')
         \ 'name': 'clangd',
         \ 'cmd': {server_info->[
         \   'clangd',
-        \   '--j=16',
-        \   '--background-index',
-        \   '--clang-tidy',
         \   '--pch-storage=memory',
         \ ]},
         \ 'allowlist': ['c', 'cpp', 'objc', 'objcpp'],

@@ -1,0 +1,10 @@
+Completion:
+  HeaderInsertion: Never
+  ArgumentLists: Delimiters
+---
+If:
+  PathMatch:
+    - .*/ClickHouse/(public|private)-[^/]+/contrib/.*
+    - .*/ClickHouse/(public|private)-[^/]+/build/.*/contrib/.*
+Index:
+  Background: Skip
